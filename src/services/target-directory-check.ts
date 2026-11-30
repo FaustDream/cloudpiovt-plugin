@@ -7,7 +7,7 @@
 
 import { logger } from '../lib/logger.js';
 import { getPlatformKeyFromPageType } from './config.js';
-import { queryHandlePermissionState, type DirectoryPermissionState } from './target-directory-access.js';
+import { queryHandlePermissionState, probeDirectoryReachable, type DirectoryPermissionState } from './target-directory-access.js';
 import { resolveTargetDirectorySelection, type ResolvedTargetDirectory } from './target-directory-state.js';
 import type { PlatformKey } from '../types/platform.js';
 
@@ -20,10 +20,11 @@ interface TabInfo {
 // ── 结论类型 ──────────────────────────────────────────
 
 export type TargetDirectoryHealth =
-  | 'ok' // 已绑定且权限正常
+  | 'ok' // 已绑定、权限正常且目录仍可访问
   | 'unbound' // 当前平台没有任何可用句柄
   | 'permission-prompt' // 权限为 prompt（浏览器重启后的正常待授权状态）
-  | 'permission-denied'; // 权限为 denied（用户明确拒绝）
+  | 'permission-denied' // 权限为 denied（用户明确拒绝）
+  | 'unreachable'; // 权限正常但目录已被移动 / 删除
 
 export type TargetDirectorySource = ResolvedTargetDirectory['source'] | 'none';
 
@@ -72,7 +73,12 @@ export async function checkTargetDirectoryHealth(
   };
 
   const permission = await queryPermissionSafely(handle);
-  if (permission === 'granted') return { health: 'ok', ...base };
+  if (permission === 'granted') {
+    // 权限正常时再确认目录还在：句柄权限不会因为目录被移动 / 删除而变化，
+    // 只有实际访问一次才知道它是否仍可用
+    const reachable = await probeDirectoryReachable(handle);
+    return { health: reachable ? 'ok' : 'unreachable', ...base };
+  }
   if (permission === 'prompt') return { health: 'permission-prompt', ...base };
   return { health: 'permission-denied', ...base };
 }

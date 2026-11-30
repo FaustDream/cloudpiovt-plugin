@@ -12,6 +12,7 @@ import { BusinessError, DirectoryError, ValidationError, ERROR_CODE } from '../l
 import { parseRelativePath, joinRelativePath, type RelativePathParts } from '../lib/utils.js';
 import { getPlatformKeyFromPageType } from './config.js';
 import { saveHandleSelection, resolveTargetDirectoryHandle } from './target-directory-state.js';
+import { createTargetDirectoryPageScope, hashScopePart } from './target-directory-session.js';
 import type { PlatformKey } from '../types/platform.js';
 import { writeFileContent } from './target-directory-write.js';
 
@@ -93,11 +94,16 @@ type ExtendedDirectoryHandle = FileSystemDirectoryHandle & {
  * 目录选择器记忆 id。
  *
  * 浏览器会按 id 记住该 id 上次选定的目录：即使句柄丢失（未绑定 / 已失效），
- * 选择器也会打开在本平台上次选定的目录，而不是系统默认位置或另一个平台的目录。
- * 按「用途 + 平台」分桶，保证云枢与氚云的目录记忆互不干扰。
+ * 选择器也会打开在该 id 上次选定的目录，而不是系统默认位置或另一个 id 的目录。
+ * - `default`：设置页「默认目录」，按平台分桶，保证云枢与氚云互不干扰；
+ * - `page`：页面「更新当前路径」，按业务实例（scope）分桶，不同表单各记各的，
+ *   不会出现「这个表单的对话框停在上一个表单选过的目录」。
+ *
+ * 只在没有可用 `startIn` 时才依赖这条记忆；有 `startIn` 时由句柄决定起始位置。
  */
-function buildPickerId(kind: 'page' | 'default', platformKey: PlatformKey): string {
-  return `${kind}-dir-${platformKey}`;
+export function buildPickerId(kind: 'page' | 'default', platformKey: PlatformKey, pageScope = ''): string {
+  const base = `${kind}-dir-${platformKey}`;
+  return kind === 'page' && pageScope ? `${base}-${hashScopePart(pageScope)}` : base;
 }
 
 /** 把目录选择器抛出的异常转成一行可读信息（异常名 + 消息），用于日志定位 */
@@ -112,14 +118,20 @@ function describePickerFailure(error: unknown): string {
  * 弹出目录选择器。
  *
  * 必须在用户点击的同步栈里调用：任何前置 await（读 IndexedDB 句柄、查权限）都会把
- * 调用推出用户激活有效期，表现为选择器既不出现也不报错。起始位置交给选择器 id 记忆，
- * 因此不再传 startIn（传 startIn 需要先解析句柄，正是这个 await 的位置）。
+ * 调用推出用户激活有效期，表现为选择器既不出现也不报错。
+ *
+ * `startIn` 由调用方在弹窗初始化时解析并缓存，点击时同步传入，用于把对话框定位到
+ * 本页实际要写入的目录；没有可用句柄时只由选择器 id 记忆决定起始位置。
  */
-async function showDirPicker(pickerId: string): Promise<FileSystemDirectoryHandle> {
+async function showDirPicker(
+  pickerId: string,
+  startIn?: FileSystemDirectoryHandle,
+): Promise<FileSystemDirectoryHandle> {
   const w = window as unknown as {
     showDirectoryPicker?: (options?: {
       mode?: 'read' | 'readwrite';
       id?: string;
+      startIn?: FileSystemDirectoryHandle;
     }) => Promise<FileSystemDirectoryHandle>;
   };
   if (typeof w.showDirectoryPicker !== 'function') {
@@ -127,7 +139,12 @@ async function showDirPicker(pickerId: string): Promise<FileSystemDirectoryHandl
   }
 
   // 选择时直接请求读写权限：授权状态由浏览器缓存，后续操作从缓存获取，避免首次回写失败
-  return await w.showDirectoryPicker({ mode: 'readwrite', id: pickerId });
+  const options: { mode: 'read' | 'readwrite'; id: string; startIn?: FileSystemDirectoryHandle } = {
+    mode: 'readwrite',
+    id: pickerId,
+  };
+  if (startIn) options.startIn = startIn;
+  return await w.showDirectoryPicker(options);
 }
 
 function requestHandlePermission(
@@ -173,14 +190,20 @@ export function supportsDirectoryPicker(): boolean {
 export async function selectHandleDirectory(
   tab: TabInfo | number,
   pageType = 'default',
+  startIn?: FileSystemDirectoryHandle,
 ): Promise<SelectDirectoryResult | null> {
   if (!supportsDirectoryPicker()) return null;
+
+  const pageScope = createTargetDirectoryPageScope(tab, pageType);
 
   let handle: FileSystemDirectoryHandle;
   try {
     // 第一句就打开选择器：任何前置 await 都会把调用推出用户点击的有效期，
     // 表现为选择器既不出现也不报错。
-    handle = await showDirPicker(buildPickerId('page', getPlatformKeyFromPageType(pageType)));
+    handle = await showDirPicker(
+      buildPickerId('page', getPlatformKeyFromPageType(pageType), pageScope),
+      startIn,
+    );
   } catch (error: unknown) {
     if (error instanceof DOMException && error.name === 'AbortError') return null;
     const detail = describePickerFailure(error);
@@ -230,16 +253,20 @@ export async function selectDroppedDirectory(
   return await bindSelectedHandle(handle, tab, pageType);
 }
 
-/** 选择目录并保存绑定 */
+/**
+ * 选择目录并绑定到当前页面。
+ *
+ * `startIn` 由弹窗在初始化时解析并缓存后同步传入，指向本页实际要写入的目录；
+ * 未提供时（本页无可用句柄）由按业务实例分桶的选择器记忆决定起始位置。
+ */
 export async function selectAndBindDirectory(
   tab: TabInfo | number,
   options: {
     pageType?: string;
-    isPageSnapshot?: boolean;
+    startIn?: FileSystemDirectoryHandle;
   } = {},
 ): Promise<SelectDirectoryResult | null> {
   const pageType = String(options.pageType || 'default');
-  const isPageSnapshot = options.isPageSnapshot ?? false;
 
   if (!supportsDirectoryPicker()) {
     throw new ValidationError('当前浏览器不支持 File System Access API', {
@@ -247,7 +274,7 @@ export async function selectAndBindDirectory(
     });
   }
 
-  return await selectHandleDirectory(tab, pageType);
+  return await selectHandleDirectory(tab, pageType, options.startIn);
 }
 
 /**
@@ -352,6 +379,26 @@ async function assertDirectoryReachable(handle: ExtendedDirectoryHandle): Promis
   } catch (error: unknown) {
     if (!isDirectoryGoneError(error)) throw error;
     throw createDirectoryGoneError(handle, error);
+  }
+}
+
+/**
+ * 探测句柄指向的目录是否仍可访问（移动 / 删除 / 授权收回后为 false）。
+ *
+ * 供「更新当前路径」在弹窗初始化时预判 `startIn` 是否可用：失效句柄交给选择器
+ * 可能让对话框打不开，而那时已经没有第二次用户手势可以重试。
+ * 权限为 prompt 时探测会因未授权失败，调用方应先确认权限已授予再使用本函数。
+ */
+export async function probeDirectoryReachable(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  try {
+    await assertDirectoryReachable(handle as ExtendedDirectoryHandle);
+    return true;
+  } catch (error: unknown) {
+    logger.warn('Directory reachability probe failed', {
+      directory: handle.name,
+      error: String(error),
+    });
+    return false;
   }
 }
 

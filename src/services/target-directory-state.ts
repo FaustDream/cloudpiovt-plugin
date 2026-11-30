@@ -1,10 +1,11 @@
 /**
  * 目录选择与句柄解析状态（仅页面 scope 记忆）。
  *
- * 新版语义（替代旧版共享槽回退）：
- * - 页面已绑定时，目录记忆粒度 = 页面业务实例(scope)，页面间永不串用；
- * - 页面未绑定时，展示和选择器可回退到当前平台默认目录，但文件读写必须先命中当前页面缓存；
- * - 页面展示、目录选择和通用句柄解析共用同一有效句柄来源，读写入口另加页面绑定门禁；
+ * 当前语义：
+ * - 目录记忆粒度 = 页面业务实例(scope)：不同表单互不串用；同一表单开多个标签页
+ *   共用同一份绑定，刷新或重开标签页仍恢复该表单之前保存的目录；
+ * - 页面未绑定时，展示、选择器与读写统一回退到当前平台默认目录；
+ * - 页面展示、目录选择和通用句柄解析共用同一有效句柄来源；
  * - 旧共享槽（pageType 全局句柄、平台 LAST_DIRECTORY）已整体退役，
  *   通过 cleanupLegacyDirectoryData() 在扩展启动时清理。
  */
@@ -18,7 +19,7 @@ import {
   clearTargetDirectoryPathsByScopePrefix,
   clearTargetDirectorySnapshotsByScopePrefix,
 } from './target-directory-session.js';
-import { getTargetDirectoryHandleForScope, clearTargetDirectoryHandleForScope, saveTargetDirectoryHandleForScope, clearTargetDirectoryHandlesByScopePrefix, clearAllTargetDirectoryHandles, getDefaultDirectoryHandle } from '../lib/directory/file-handle-db.js';
+import { getTargetDirectoryHandleForScope, clearTargetDirectoryHandleForScope, saveTargetDirectoryHandleForScope, clearTargetDirectoryHandlesByScopePrefix, clearAllTargetDirectoryHandles, getDefaultDirectoryHandle, getAllTargetDirectoryHandlesForScopes } from '../lib/directory/file-handle-db.js';
 import { addRecentTargetDirectory } from './recent-target-directories.js';
 import { getPlatformKeyFromPageType } from './config.js';
 import type { PlatformKey } from '../types/platform.js';
@@ -121,6 +122,33 @@ export async function resolveTargetDirectoryHandle(
 ): Promise<FileSystemDirectoryHandle | undefined> {
   const resolved = await resolveTargetDirectorySelection(tab, pageType);
   return resolved?.handle;
+}
+
+// ── 目录复用统计 ──────────────────────────────────────
+
+/**
+ * 统计还有多少个其它页面 scope 指向同一个目录。
+ *
+ * 目录归属仍由用户判断，这里只用于绑定后留痕：命中说明这个目录正被别的表单使用，
+ * 用户很可能选错了。失效句柄无法比较，直接跳过。
+ */
+export async function countOtherPageBindingsUsing(
+  tab: TabInfo | number,
+  pageType: string,
+  handle: FileSystemDirectoryHandle,
+): Promise<number> {
+  const pageScope = createTargetDirectoryPageScope(tab, pageType);
+  const scoped = await getAllTargetDirectoryHandlesForScopes();
+  let count = 0;
+  for (const entry of scoped) {
+    if (entry.pageScope === pageScope) continue;
+    try {
+      if (await handle.isSameEntry(entry.handle)) count++;
+    } catch {
+      // 失效句柄无法比较，跳过
+    }
+  }
+  return count;
 }
 
 // ── 标签页关闭清理 ────────────────────────────────────

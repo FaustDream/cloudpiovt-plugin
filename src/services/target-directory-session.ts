@@ -29,7 +29,7 @@ function normalizeScopeKey(scopeKey: string): string {
 }
 
 /** FNV-1a hash 用于压缩 URL 路径为短 key */
-function hashScopePart(value: string): string {
+export function hashScopePart(value: string): string {
   let hash = FNV1A_OFFSET_BASIS;
   for (let i = 0; i < value.length; i++) {
     hash ^= value.charCodeAt(i);

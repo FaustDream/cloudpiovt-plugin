@@ -41,7 +41,7 @@ import {
   clearRecentTargetDirectoriesByPlatform,
   resolveRecentEntryPlatform,
 } from '../services/recent-target-directories.js';
-import { getStoredDirectoryPath, saveHandleSelection } from '../services/target-directory-state.js';
+import { getStoredDirectoryPath, saveHandleSelection, countOtherPageBindingsUsing } from '../services/target-directory-state.js';
 import {
   buildScopeOptions,
   formatArtifactScopeBadge,
@@ -114,6 +114,12 @@ const state = {
   recentDirectories: [] as RecentDirectoryEntry[],
   currentDirectoryPath: '',
   currentDirectoryLabel: '',
+  /** 当前生效的目录句柄：绑定前后比对用，判断是否需要输出目录复用告警 */
+  currentDirectoryHandle: undefined as FileSystemDirectoryHandle | undefined,
+  /** 可交给目录选择器 startIn 的句柄：初始化预检通过才赋值 */
+  startInHandle: undefined as FileSystemDirectoryHandle | undefined,
+  /** 目录自检是否已完成：未完成时点击「更新当前路径」只能退回选择器记忆 */
+  directoryReady: false,
   searchDropdownOpen: false,
   exportDropdownOpen: false,
   activePlatformTab: 'auto' as PlatformKey | 'auto',
@@ -403,6 +409,8 @@ async function restoreHistoryDirectory(
 ): Promise<void> {
   const currentPageType = state.pageTypeConfig?.pageType || 'default';
   const selection = await saveHandleSelection(handle, state.pageContext, currentPageType);
+  state.currentDirectoryHandle = handle;
+  state.startInHandle = handle;
   state.currentDirectoryPath = handle.name;
   state.currentDirectoryLabel = selection.label || handle.name;
   await updateDirectoryDisplay();
@@ -455,9 +463,54 @@ function reportDirectoryCheckResult(check: TargetDirectoryCheckResult): void {
 }
 
 /**
+ * 缓存目录句柄：绑定前后比对用 `currentDirectoryHandle`；
+ * 只有能确认可用的句柄才放进 `startInHandle`，避免失效目录让选择器打不开。
+ */
+function cacheDirectoryHandles(check: TargetDirectoryCheckResult): void {
+  state.currentDirectoryHandle = check.handle;
+  state.startInHandle = check.handle && check.health !== 'unreachable' ? check.handle : undefined;
+}
+
+/**
+ * 绑定后留痕：目录已被其它页面使用时输出红字，便于发现选错。
+ *
+ * 目录归属仍由用户判断，这里不拦截、不弹窗；同一目录重复绑定不重复输出。
+ */
+async function reportDirectoryReuse(
+  handle: FileSystemDirectoryHandle | undefined,
+  previousHandle: FileSystemDirectoryHandle | undefined,
+  pageType: string,
+): Promise<void> {
+  if (!handle) return;
+
+  if (previousHandle) {
+    try {
+      if (await previousHandle.isSameEntry(handle)) return;
+    } catch {
+      // 旧句柄失效，继续检查是否被其它页面使用
+    }
+  }
+
+  let count = 0;
+  try {
+    count = await countOtherPageBindingsUsing(state.pageContext, pageType, handle);
+  } catch (error: unknown) {
+    logger.warn('目录复用检查失败', { error: String(error) });
+    return;
+  }
+
+  if (count > 0) {
+    addErrorLog(
+      `目录「${handle.name || '未命名目录'}」已被另外 ${count} 个页面使用`,
+      '如果这不是本页要写入的目录，请重新点「更新当前路径」选择；本页绑定已按刚才的选择更新',
+    );
+  }
+}
+
+/**
  * 输出自检未通过的原因与处置建议。
  *
- * 只剩权限相关结论：目录归属由用户自己判断，不再做任何表单编码比对。
+ * 只剩权限与目录可用性结论：目录归属由用户自己判断，不再做任何表单编码比对。
  */
 function reportDirectoryCheckIssue(check: TargetDirectoryCheckResult): void {
   const label = check.label || '未命名目录';
@@ -471,6 +524,12 @@ function reportDirectoryCheckIssue(check: TargetDirectoryCheckResult): void {
       addWarningLog(
         `目录校验未通过：目录「${label}」没有读取权限`,
         '请点击「更新当前路径」重新授权或重新选择目标目录',
+      );
+      return;
+    case 'unreachable':
+      addWarningLog(
+        `目录「${label}」已无法访问（可能被移动、删除或授权已失效）`,
+        '请点击「更新当前路径」重新选择目标目录',
       );
       return;
     default:
@@ -635,15 +694,18 @@ function bindDropZone(): void {
   zone?.addEventListener('dragleave', () => setDropZoneActive(false));
 }
 
-/** 目录绑定成功后的统一收尾：刷新展示 → 重新自检 */
+/** 目录绑定成功后的统一收尾：刷新展示 → 重新自检 → 目录复用留痕 */
 async function applyBoundDirectory(result: SelectDirectoryResult, pageType: string): Promise<void> {
+  const previousHandle = state.currentDirectoryHandle;
   await updateDirectoryDisplay();
   await loadRecentDirectories();
   addSuccessLog(`路径已更新：${result.label}`);
 
   // 绑定后确认句柄确实可读写
   const reboundCheck = await checkTargetDirectoryHealth(state.pageContext, pageType);
+  cacheDirectoryHandles(reboundCheck);
   reportDirectoryCheckResult(reboundCheck);
+  await reportDirectoryReuse(reboundCheck.handle, previousHandle, pageType);
 }
 
 /**
@@ -662,12 +724,17 @@ async function handleRefreshDirectory(): Promise<void> {
   }
   // 点击即留痕：区分「事件没到达处理函数」与「选择器调用挂起」，避免再次陷入无迹可查
   addLog('正在打开系统目录选择器…');
+  if (!state.directoryReady) {
+    addWarningLog('目录自检尚未完成，本次对话框未定位到本页目录');
+  } else if (!state.startInHandle) {
+    addLog('本页没有可用的目标目录，对话框将停在该表单上次选择的位置');
+  }
   await runWithButtonBusy(dom.refreshHandleBtn, async () => {
     const pageType = resolveEffectivePageType();
 
     let result: SelectDirectoryResult | null;
     try {
-      result = await selectAndBindDirectory(state.pageContext, { pageType, isPageSnapshot: false });
+      result = await selectAndBindDirectory(state.pageContext, { pageType, startIn: state.startInHandle });
     } catch (error: unknown) {
       reportDirectoryPickFailure(error);
       return;
@@ -1635,6 +1702,13 @@ const DIRECTORY_PREFLIGHT_VERDICTS: Record<TargetDirectoryCheckResult['health'],
     errorCode: ERROR_CODE.DIRECTORY_PERMISSION_DENIED,
     nextAction: '请点击「更新当前路径」重新授权该目录',
   },
+  unreachable: {
+    checkId: 'directory.selected',
+    severity: 'blocker',
+    ok: false,
+    errorCode: ERROR_CODE.DIRECTORY_UNAVAILABLE,
+    nextAction: '原目标目录已被移动或删除，请点击「更新当前路径」重新选择',
+  },
 };
 
 /** 目录预检：把「绑定了但不可用」提前暴露，避免抓取完成后才在写入环节失败 */
@@ -1798,7 +1872,9 @@ async function init(): Promise<void> {
   if (isRecognizedPlatformUrl(state.pageContext.url)) {
     const check = await checkTargetDirectoryHealth(state.pageContext, resolveEffectivePageType());
     reportDirectoryCheckResult(check);
+    cacheDirectoryHandles(check);
   }
+  state.directoryReady = true;
 
   // 状态
   if (state.pageTypeConfig) {
