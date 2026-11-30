@@ -24,10 +24,6 @@
               <svg class="segmented-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
               <span>默认目录</span>
             </button>
-            <button class="segmented-item" type="button" role="tab" aria-selected="false" aria-controls="section-diagnostic" data-nav-target="diagnostic">
-              <svg class="segmented-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-              <span>问题排查</span>
-            </button>
             <button class="segmented-item" type="button" role="tab" aria-selected="false" aria-controls="section-help" data-nav-target="help">
               <svg class="segmented-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <span>使用说明</span>
@@ -80,7 +76,7 @@
               <div class="fsa-info-bar">
                 <p class="fsa-info-text">
                   <strong>File System Access API</strong>（浏览器原生）—— 无需安装任何额外程序。
-                  在 popup 或 options 页面点击「选择目录」即可通过浏览器原生对话框读写本地文件。
+                  弹窗里点「更新当前路径」选择本页目标目录，本页「默认目录」点「浏览」绑定平台默认目录。
                   支持 Chrome 86+ / Edge 86+。
                 </p>
               </div>
@@ -148,62 +144,6 @@
             </div>
           </section>
 
-      <!-- 问题排查 -->
-      <section class="section" id="section-diagnostic" data-section="diagnostic" hidden>
-        <div class="section-head" role="button" tabindex="0" aria-expanded="true">
-          <span class="section-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          </span>
-          <span class="section-arrow">▲</span>
-          <h2 class="section-title">问题排查</h2>
-          <p class="section-desc">扩展状态概览、运行日志与诊断导出。</p>
-        </div>
-        <div class="section-body">
-          <div class="action-row action-row-diagnostic">
-            <button id="diag-health-check-btn" class="btn-primary save-btn" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg> 全面检查</button>
-            <div class="dropdown" id="diag-more-dropdown">
-              <button id="diag-more-btn" class="btn-neutral ghost-btn-sm" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="diag-more-menu">更多 ▾</button>
-              <div class="dropdown-menu" id="diag-more-menu" role="menu" hidden>
-                <button id="diag-copy-all-btn" class="btn-menu-item dropdown-item" type="button" role="menuitem">复制全部信息</button>
-                <button id="copy-diagnostic-summary-btn" class="btn-menu-item dropdown-item" type="button" role="menuitem">复制摘要</button>
-                <button id="export-last-diagnostic-btn" class="btn-menu-item dropdown-item" type="button" role="menuitem">导出诊断</button>
-                <button id="diag-export-btn" class="btn-menu-item dropdown-item" type="button" role="menuitem">导出 JSON</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- 扩展信息概览 -->
-          <div class="diag-info-row">
-            <span class="diag-label">扩展版本</span>
-            <span class="diag-value" id="diag-version">—</span>
-          </div>
-          <div class="diag-info-row">
-            <span class="diag-label">文件访问</span>
-            <span class="diag-value" id="diag-file-access">检测中…</span>
-          </div>
-          <div class="diag-info-row">
-            <span class="diag-label">权限状态</span>
-            <span class="diag-value" id="diag-permissions">—</span>
-          </div>
-          <div class="diag-info-row">
-            <span class="diag-label">浏览器</span>
-            <span class="diag-value" id="diag-browser">—</span>
-          </div>
-          <div class="diag-info-row">
-            <span class="diag-label">上次诊断</span>
-            <span class="diag-value" id="diag-last-check">未生成</span>
-          </div>
-
-          <div class="update-sub-sep"></div>
-
-          <!-- 诊断摘要 -->
-          <p id="last-diagnostic-summary" class="diagnostic-summary">点击"全面检查"开始排查。</p>
-
-          <!-- 运行日志区 -->
-          <pre id="status-output" class="status-output">点击全面检查后显示结果…</pre>
-        </div>
-      </section>
-
       <!-- 使用说明 -->
       <section class="section" id="section-help" data-section="help" hidden>
         <div class="section-head" role="button" tabindex="0" aria-expanded="true">
@@ -251,6 +191,23 @@
             <div class="help-rules">
               <h4>内置规则</h4>
               <ul id="h3yun-rules-list" class="help-rules-list"></ul>
+            </div>
+          </div>
+
+          <!-- 环境信息：只保留排障必需的静态项 -->
+          <div class="help-sub-card help-env-card">
+            <h4>环境信息</h4>
+            <div class="diag-info-row">
+              <span class="diag-label">扩展版本</span>
+              <span class="diag-value" id="env-version">—</span>
+            </div>
+            <div class="diag-info-row">
+              <span class="diag-label">文件访问</span>
+              <span class="diag-value" id="env-file-access">检测中…</span>
+            </div>
+            <div class="diag-info-row">
+              <span class="diag-label">浏览器</span>
+              <span class="diag-value" id="env-browser">—</span>
             </div>
           </div>
         </div>

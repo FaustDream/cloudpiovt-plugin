@@ -89,7 +89,7 @@ export const CLOUDPIVOT_READONLY_SETTINGS: readonly string[] = [
   '业务规则回写：同页多开业务规则时按同名 model 回写，单页仅支持一个业务规则编辑器',
   '平台互通：云枢 JS 只能通过业务规则传参协作，不按 Ajax 直连后端生成方案',
   '产物目录：design/ 与 sql/ 只创建文件夹，内容由 AI 或用户自行维护（DESIGN.md 已由 design/ 取代）',
-  '目录规则：更新目标目录会同步当前页面快照和后续新页面默认值，旧页面保持原绑定',
+  '目录规则：目标目录按表单记忆，改一个表单的目录只影响该表单；同一表单的多个标签页共用同一份绑定',
 ];
 
 export const H3YUN_READONLY_SETTINGS: readonly string[] = [

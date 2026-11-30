@@ -609,17 +609,6 @@ body {
   flex-wrap: wrap;
 }
 
-.update-last-check {
-  color: var(--color-text-tertiary);
-  font-size: var(--font-size-micro);
-}
-
-.update-sub-sep {
-  height: 1px;
-  background: var(--color-border-light);
-  margin: var(--spacing-md) 0;
-}
-
 /* ========== 项目更新 ========== */
 .update-result {
   margin-top: var(--spacing-sm);
@@ -1016,6 +1005,12 @@ body {
   color: var(--color-text-primary);
 }
 
+/* 环境信息卡：位于平台面板之后，与上方内容拉开距离 */
+.help-env-card {
+  margin-top: var(--spacing-lg);
+  margin-bottom: 0;
+}
+
 .help-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--color-border-light);
@@ -1287,51 +1282,6 @@ button:disabled {
   transform: translateY(-1px);
 }
 
-/* 下拉菜单（问题排查「更多 ▾」等）：与 popup 导出下拉同一视觉，向下展开 */
-.dropdown {
-  position: relative;
-  display: inline-flex;
-}
-
-.dropdown-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 132px;
-  padding: 4px;
-  border: 1px solid var(--color-border-card);
-  border-radius: var(--radius-lg);
-  background: var(--bg-card);
-  box-shadow: var(--shadow-dropdown);
-}
-
-.dropdown-menu[hidden] {
-  display: none;
-}
-
-.dropdown-item {
-  width: 100%;
-  padding: 6px 10px;
-  border: none;
-  border-radius: var(--radius-md);
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-medium);
-  /* 覆盖 button 基样式的居中，菜单项左对齐 */
-  justify-content: flex-start;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--transition-fast);
-}
-
-/* 问题排查操作行：主按钮 + 「更多 ▾」 */
-.action-row-diagnostic {
-  margin-bottom: var(--spacing-md);
-}
-
 /* 按钮加载动画 */
 .save-btn.is-running::before,
 .ghost-btn-sm.is-running::before {
@@ -1398,35 +1348,6 @@ button:disabled {
   flex-wrap: wrap;
   gap: var(--spacing-sm);
   margin-bottom: var(--spacing-sm);
-}
-
-/* ========== 诊断摘要 ========== */
-.diagnostic-summary {
-  margin: var(--spacing-sm) 0;
-  padding: 6px 10px;
-  border: 1px solid var(--color-primary-bg);
-  border-radius: var(--radius-md);
-  background: var(--color-primary-bg);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-micro);
-  line-height: 1.4;
-}
-
-/* ========== 状态输出 ========== */
-.status-output {
-  margin: var(--spacing-sm) 0 0;
-  min-height: 50px;
-  max-height: 200px;
-  overflow: auto;
-  padding: 8px 10px;
-  background: var(--bg-input);
-  color: var(--color-text-secondary);
-  border: 1px solid var(--color-border-input);
-  border-radius: var(--radius-md);
-  white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.5;
-  font-size: var(--font-size-caption);
 }
 
 /* ========== 日志折叠面板 ========== */

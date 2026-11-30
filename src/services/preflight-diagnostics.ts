@@ -112,60 +112,6 @@ export function hasBlockingPreflightResult(results: readonly PreflightResult[] |
   );
 }
 
-function formatPreflightResultLine(result: PreflightResult): string {
-  const parts = [
-    `operationId=${result.operationId || 'unknown'}`,
-    `checkId=${result.checkId || 'unknown'}`,
-    `severity=${result.severity}`,
-    `ok=${result.ok}`,
-  ];
-  if (result.errorCode) parts.push(`errorCode=${result.errorCode}`);
-  if (result.evidence) parts.push(`evidence=${result.evidence}`);
-  if (result.nextAction) parts.push(`nextAction=${result.nextAction}`);
-  return parts.join(' | ');
-}
-
-export function formatPreflightStatusLines(results: readonly PreflightResult[] | unknown): readonly string[] {
-  const normalized = (normalizeArray(results) as unknown as readonly Record<string, unknown>[])
-    .map((r) => createPreflightResult(r));
-  if (!normalized.length) return ['preflightResults=empty'];
-  return ['preflightResults:', ...normalized.map(formatPreflightResultLine)];
-}
-
-// ── 文件风险 ──────────────────────────────────────────
-
-export interface WritebackRiskInput {
-  readonly operationId?: string;
-  readonly checkId?: string;
-  readonly fileName?: string;
-  readonly size?: number;
-  readonly modifiedAt?: string;
-}
-
-export function createWritebackRiskResult(input: WritebackRiskInput = {}): PreflightResult {
-  const fileName = cleanInlineText(input.fileName ?? '');
-  const evidence = [
-    fileName ? `fileName=${fileName}` : '',
-    Number.isFinite(Number(input.size)) ? `size=${Number(input.size)}` : '',
-    input.modifiedAt ? `modifiedAt=${cleanInlineText(input.modifiedAt)}` : '',
-  ].filter(Boolean).join(' | ');
-
-  return createPreflightResult({
-    operationId: input.operationId,
-    checkId: input.checkId || 'writeback.localFileRisk',
-    severity: 'warning',
-    ok: true,
-    errorCode: '',
-    evidence,
-    nextAction: '',
-    data: {
-      fileName,
-      size: Number.isFinite(Number(input.size)) ? Number(input.size) : null,
-      modifiedAt: cleanInlineText(input.modifiedAt ?? ''),
-    },
-  });
-}
-
 // ── 快照消毒 ──────────────────────────────────────────
 
 const DEFAULT_DIRECTORY_FILE_LIMIT = 80;
@@ -265,20 +211,4 @@ export async function loadLastDiagnosticPackage(): Promise<DiagnosticPackage | n
   const stored = await chrome.storage.local.get({ [STORAGE_KEYS.LAST_DIAGNOSTIC]: null });
   const data = stored?.[STORAGE_KEYS.LAST_DIAGNOSTIC];
   return data ? buildDiagnosticPackage(data) : null;
-}
-
-// ── 摘要 ──────────────────────────────────────────────
-
-export function summarizeDiagnosticPackage(packageData: Record<string, unknown> = {}): string {
-  const pkg = buildDiagnosticPackage(packageData);
-  const blockers = pkg.preflightResults.filter((r) => r.severity === 'blocker' && !r.ok).length;
-  const warnings = pkg.preflightResults.filter((r) => r.severity === 'warning').length;
-  return [
-    `createdAt=${pkg.createdAt}`,
-    `operationId=${pkg.operationId || 'unknown'}`,
-    `extensionVersion=${pkg.extension.version || 'unknown'}`,
-    `blockers=${blockers}`,
-    `warnings=${warnings}`,
-    `targetPath=${pkg.directorySnapshot.targetPath}`,
-  ].join('\n');
 }

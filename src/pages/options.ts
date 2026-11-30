@@ -18,7 +18,6 @@ import {
 } from '../services/artifacts.js';
 import { PLATFORM_LABELS } from '../lib/constants.js';
 import { normalizeArtifactPath } from '../lib/utils.js';
-import { buildDiagnosticPackage, saveLastDiagnosticPackage, loadLastDiagnosticPackage } from '../services/preflight-diagnostics.js';
 import { fetchLatestRelease, isUpToDate, hasNewerVersion, type LatestReleaseInfo } from '../services/update-checker.js';
 import { CURRENT_EXTENSION_VERSION } from '../lib/release-notes.js';
 import { saveDefaultDirectoryHandle, getDefaultDirectoryHandle } from '../lib/directory/file-handle-db.js';
@@ -152,34 +151,6 @@ function flashButtonState(selector: string, stateClass: 'is-saved' | 'is-reset',
     btn.classList.remove(stateClass, 'btn-success');
     if (onDone) onDone();
   }, SAVED_FEEDBACK_MS);
-}
-
-/** 通用下拉开合：点击按钮切换，点击外部 / 菜单项 / Esc 关闭 */
-function bindDropdown(buttonSelector: string, menuSelector: string): void {
-  const btn = $(buttonSelector);
-  const menu = $(menuSelector);
-  if (!btn || !menu) return;
-
-  const close = (): void => {
-    menu.hidden = true;
-    btn.setAttribute('aria-expanded', 'false');
-  };
-
-  btn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    const willOpen = menu.hidden;
-    menu.hidden = !willOpen;
-    btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-  });
-
-  menu.addEventListener('click', (event) => {
-    if ((event.target as HTMLElement).closest('.dropdown-item')) close();
-  });
-
-  document.addEventListener('click', close);
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !menu.hidden) close();
-  });
 }
 
 // ── 1. 文件助手（File System Access API + 产物配置） ──
@@ -608,97 +579,27 @@ function renderHelpSection(): void {
   setActiveHelpPlatform('cloudpivot');
 }
 
-// ── 4. 问题排查 ───────────────────────────────────────
+// ── 4. 环境信息（合并到使用说明） ─────────────────────
 
-function updateDiagnosticInfo(): void {
+/**
+ * 渲染环境信息：只保留排障必需的静态项。
+ *
+ * 设置页拿不到页面上下文，生成不了带日志与预检的诊断包；真正可用的诊断由弹窗
+ * 「导出诊断」产出，这里不再提供「全面检查」之类的入口。
+ */
+function renderEnvironmentInfo(): void {
   const m = chrome.runtime.getManifest();
-  setText('#diag-version', `${m.name || '开发助手'} v${m.version || ''}`);
-  setHtml('#diag-permissions', (m.permissions || []).map(p => `<code>${escapeHtml(p)}</code>`).join(', ') || '无');
-  setText('#diag-browser', navigator.userAgent);
-  const fsa = $('#diag-file-access');
-  if (fsa) {
-    fsa.innerHTML = supportsDirectoryPicker()
-      ? '<span style="color:green;">&#10003; 已支持</span> File System Access API'
-      : '<span style="color:red;">&#10007; 不支持</span> 请使用 Chrome 86+ 或 Edge 86+';
-  }
+  setText('#env-version', `${m.name || '开发助手'} v${m.version || ''}`);
+  setText('#env-browser', navigator.userAgent);
+
+  const fsa = $('#env-file-access');
+  if (!fsa) return;
+  fsa.innerHTML = supportsDirectoryPicker()
+    ? '<span style="color:green;">&#10003; 已支持</span> File System Access API'
+    : '<span style="color:red;">&#10007; 不支持</span> 请使用 Chrome 86+ 或 Edge 86+';
 }
 
 function setText(sel: string, v: string): void { const el = $(sel); if (el) el.textContent = v; }
-function setHtml(sel: string, v: string): void { const el = $(sel); if (el) el.innerHTML = v; }
-
-async function handleDiagHealthCheck(): Promise<void> {
-  try {
-    updateDiagnosticInfo();
-    const pkg = buildDiagnosticPackage({
-      operationId: 'diagHealthCheck', browser: { userAgent: navigator.userAgent }, extension: { name: '开发助手', version: CURRENT_EXTENSION_VERSION },
-    } as Record<string, unknown>);
-    await saveLastDiagnosticPackage(pkg as unknown as Record<string, unknown>);
-    showToast('全面检查完成', 'success');
-    const summary = $('#last-diagnostic-summary'); const output = $('#status-output');
-    if (summary) summary.textContent = `最近诊断: ${new Date().toLocaleString('zh-CN')}`;
-    if (output) output.textContent = JSON.stringify(pkg, null, 2);
-  } catch (err: unknown) {
-    logger.error('全面检查失败', { error: String(err) });
-    showToast(`检查失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
-  }
-}
-
-async function handleDiagCopyAll(): Promise<void> {
-  try {
-    const m = chrome.runtime.getManifest();
-    const fsa = supportsDirectoryPicker() ? 'supported' : 'not supported';
-    await navigator.clipboard.writeText(`fileSystemAccess: ${fsa}\n${m.name} v${m.version}\nbrowser: ${navigator.userAgent}\npermissions: ${(m.permissions||[]).join(', ')}`);
-    showToast('已复制', 'success');
-  } catch (err: unknown) {
-    logger.error('复制诊断失败', { error: String(err) });
-    showToast(`复制失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
-  }
-}
-
-async function handleDiagCopySummary(): Promise<void> {
-  try {
-    const pkg = buildDiagnosticPackage({} as Record<string, unknown>);
-    const summary = JSON.stringify(pkg, null, 2);
-    await navigator.clipboard.writeText(summary);
-    showToast('摘要已复制', 'success');
-  } catch (err: unknown) {
-    logger.error('复制摘要失败', { error: String(err) });
-    showToast(`复制失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
-  }
-}
-
-async function handleDiagExportLast(): Promise<void> {
-  try {
-    const pkg = await loadLastDiagnosticPackage();
-    if (!pkg) { showToast('暂无诊断数据，请先执行全面检查', 'info'); return; }
-    const text = JSON.stringify(pkg, null, 2);
-    const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = `cloudpiovt-diagnostic-${new Date().toISOString().slice(0,19).replace(/[T:]/g,'-')}.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-    showToast('诊断包已导出', 'success');
-  } catch (err: unknown) {
-    logger.error('导出诊断失败', { error: String(err) });
-    showToast(`导出失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
-  }
-}
-
-async function handleDiagExport(): Promise<void> {
-  try {
-    const pkg = buildDiagnosticPackage({ operationId: 'diagExport', browser: { userAgent: navigator.userAgent }, extension: { name: '开发助手', version: CURRENT_EXTENSION_VERSION } } as Record<string, unknown>);
-    const text = JSON.stringify(pkg, null, 2);
-    const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = `cloudpiovt-diagnostic-${new Date().toISOString().slice(0,19).replace(/[T:]/g,'-')}.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-    showToast('诊断包已导出', 'success');
-  } catch (err: unknown) {
-    logger.error('导出 JSON 失败', { error: String(err) });
-    showToast(`导出失败: ${err instanceof Error ? err.message : String(err)}`, 'error');
-  }
-}
 
 // ── 4.5 项目更新 ─────────────────────────────────────
 
@@ -947,14 +848,6 @@ function bindEvents(): void {
   $('#factory-reset-btn')?.addEventListener('click', () => { void handleFactoryReset(); });
   $('#reset-btn')?.addEventListener('click', () => { void handleReset(); });
 
-  // 问题排查
-  bindDropdown('#diag-more-btn', '#diag-more-menu');
-  $('#diag-health-check-btn')?.addEventListener('click', () => { void handleDiagHealthCheck(); });
-  $('#diag-copy-all-btn')?.addEventListener('click', () => { void handleDiagCopyAll(); });
-  $('#copy-diagnostic-summary-btn')?.addEventListener('click', () => { void handleDiagCopySummary(); });
-  $('#export-last-diagnostic-btn')?.addEventListener('click', () => { void handleDiagExportLast(); });
-  $('#diag-export-btn')?.addEventListener('click', () => { void handleDiagExport(); });
-
   // 项目更新
   $('#update-check-btn')?.addEventListener('click', () => { void handleCheckUpdate(); });
   // 「下载最新版」为原生 <a download href="zipUrl">，由浏览器直接下载，无需 JS 拦截
@@ -979,7 +872,7 @@ async function init(): Promise<void> {
   state.artifacts = await loadArtifactConfig();
   renderAllConfigUI(state.config);
   renderHelpSection();
-  updateDiagnosticInfo();
+  renderEnvironmentInfo();
 
   // 项目更新：填充当前版本号
   const curVerEl = $('#update-current-version');
