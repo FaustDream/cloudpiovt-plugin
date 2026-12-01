@@ -25,21 +25,26 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
     return key === "" || IGNORED_CONTROL_KEYS.indexOf(key) < 0;
   }
 
-  // ── 控件定义内容字段（副标题 / 悬浮提示 / 格式 / 是否不允许重复录入）──
+  // ── 控件定义内容字段（副标题 / 格式 / 是否不允许重复录入）──
+  // 「悬浮提示」不读取：设计器数据中的 tip 类键名只有唯一校验占位文案（NoRepeatTipMessage），
+  // 真实内容无法获取，FromCode 不输出该行。
   // 氚云只提供中文属性名（如「副标题」是 2025-10 起的新增属性），接口键名未公开且各版本不一致：
   // 先按候选清单忽略大小写全等匹配，再按关键字包含匹配兜底（如 IsShowSubTitle 这类开关键），
   // 取第一个非空值；全部未命中时不输出该行。
   const SUB_TITLE_FIELD_CANDIDATES = ["SubTitle", "Subtitle", "SubTitleText", "SubTitleContent", "SubDisplayName", "SubName", "Caption", "SubCaption", "SecondaryTitle", "Subheading", "SubHeading", "SecondTitle", "FieldSubTitle"];
-  const TIP_FIELD_CANDIDATES = ["Tip", "Tips", "TipContent", "TipText", "InputTip", "InputTipText", "ToolTip", "Tooltip", "Remark", "RemarkText", "HelpText", "Help", "Explain", "Description", "Desc"];
-  const FORMAT_FIELD_CANDIDATES = ["Format", "DataFormat", "DateFormat", "NumberFormat", "DisplayFormat", "FormatString", "ValueFormat", "ShowFormat", "EditFormat"];
+  const FORMAT_FIELD_CANDIDATES = ["Format", "DataFormat", "DateFormat", "NumberFormat", "DisplayFormat", "FormatString", "ValueFormat", "ShowFormat", "EditFormat", "DateTimeMode"];
   /** 布尔语义为「唯一 / 不允许重复」 */
   const NOT_REPEAT_FIELD_CANDIDATES = ["IsUnique", "Unique", "IsOnly", "OnlyOne", "NoRepeat", "IsNoRepeat", "NotRepeat", "IsNotRepeat", "DisallowRepeat", "IsNotAllowRepeat", "NoDuplicate", "IsNoDuplicate", "IsNotDuplicate"];
   /** 布尔语义为「允许重复」，读取后取反（false 即不允许重复） */
   const REPEAT_ALLOWED_FIELD_CANDIDATES = ["AllowRepeat", "IsRepeat", "Repeat", "Repeatable", "AllowDuplicate", "IsDuplicate", "AllowSame", "IsAllowRepeat"];
   /** 关键字兜底：键名包含任一关键字即视为候选（布尔值在文本读取时被忽略，避免命中 IsShowSubTitle 这类开关） */
   const SUB_TITLE_FIELD_KEYWORDS = ["subtitle", "subheading", "secondtitle", "subname", "caption"];
-  const TIP_FIELD_KEYWORDS = ["tip", "tooltip", "remark", "helptext", "explain"];
   const FORMAT_FIELD_KEYWORDS = ["format"];
+  /** 关键字兜底排除键名：DataFormatType 是数字控件内部显示模式枚举码（如 "0"），非用户可读格式 */
+  const KEYWORD_EXCLUDED_KEYS = ["dataformattype"];
+  function isExcludedKeywordKey(name: string): boolean {
+    return KEYWORD_EXCLUDED_KEYS.indexOf(String(name || "").toLowerCase()) >= 0;
+  }
   /** 设计器控件属性键名样本（诊断用：定义内容读取为空时据此定位实际键名） */
   const optionKeySample: string[] = [];
   function rememberOptionKeys(keys: string[]): void {
@@ -100,13 +105,30 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
     displayName: string;
     controlKey: string;
     subTitle: string;
-    tip: string;
     format: string;
     notRepeat: boolean;
     defaultValue: string;
     boschemaCode: string;
     displayRule: string;
     defaultItems: unknown[];
+    dataSource?: string;
+    isMappingProperty?: boolean;
+    boschemaField?: string;
+    boschemaName?: string;
+    mappingField?: string;
+    mappingText?: string;
+    associationFilter?: string;
+    placeHolder?: string;
+    computationRule?: string;
+    seqNoRule?: string;
+    unitSelectionRange?: string;
+    dataLink?: string;
+    displayFields?: string;
+    gridViewMode?: string;
+    rowHeight?: string;
+    decimalPlaces?: string;
+    maxValue?: string;
+    minValue?: string;
   }
   interface AllControl {
     code: string;
@@ -115,13 +137,30 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
     sheetCode: string;
     children: AllControlChild[];
     subTitle: string;
-    tip: string;
     format: string;
     notRepeat: boolean;
     boschemaCode: string;
     defaultValue: string;
     displayRule: string;
     defaultItems: unknown[];
+    dataSource?: string;
+    isMappingProperty?: boolean;
+    boschemaField?: string;
+    boschemaName?: string;
+    mappingField?: string;
+    mappingText?: string;
+    associationFilter?: string;
+    placeHolder?: string;
+    computationRule?: string;
+    seqNoRule?: string;
+    unitSelectionRange?: string;
+    dataLink?: string;
+    displayFields?: string;
+    gridViewMode?: string;
+    rowHeight?: string;
+    decimalPlaces?: string;
+    maxValue?: string;
+    minValue?: string;
   }
   interface SnapshotAttr {
     name: string;
@@ -204,6 +243,7 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
     for (const key of Object.keys(record)) {
       const lower = key.toLowerCase();
       if (!keywords.some((keyword) => lower.indexOf(keyword) >= 0)) continue;
+      if (isExcludedKeywordKey(key)) continue;
       const value = record[key];
       const direct = fieldText(value);
       if (direct) return direct;
@@ -219,9 +259,9 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
       Object.fromEntries(url.searchParams.entries()),
       Object.fromEntries(new URLSearchParams(hashQuery).entries())
     );
-    // 新版设计器改用路径传参：/nx/designer/{form|list}/{应用编码}/{表单编码}
+    // 新版设计器改用路径传参：/nx/designer/{form|list|view}/{应用编码}/{表单编码}，view 为列表设计
     if (!params.appcode || !params.id) {
-      const matched = url.pathname.match(/\/designer\/(?:form|list)\/([^/]+)\/([^/]+)\/?$/);
+      const matched = url.pathname.match(/\/designer\/(?:form|list|view)\/([^/]+)\/([^/]+)\/?$/);
       if (matched) {
         if (!params.appcode) params.appcode = matched[1] || "";
         if (!params.id) params.id = matched[2] || "";
@@ -696,6 +736,7 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
     for (const name of entryFieldNames(entry)) {
       const key = name.toLowerCase();
       if (!keywords.some((keyword) => key.indexOf(keyword) >= 0)) continue;
+      if (isExcludedKeywordKey(name)) continue;
       const field = read(name);
       if (field) return field;
     }
@@ -763,11 +804,12 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
         displayName: text(readAllControlField(cEntry, "DisplayName")),
         controlKey: cControlKey,
         subTitle: readAllControlText(cEntry, SUB_TITLE_FIELD_CANDIDATES, SUB_TITLE_FIELD_KEYWORDS),
-        tip: readAllControlText(cEntry, TIP_FIELD_CANDIDATES, TIP_FIELD_KEYWORDS),
         format: readAllControlText(cEntry, FORMAT_FIELD_CANDIDATES, FORMAT_FIELD_KEYWORDS),
         notRepeat: readAllControlNotRepeat(cEntry),
         defaultValue: text(readAllControlField(cEntry, "DefaultValue")),
         boschemaCode: text(readAllControlField(cEntry, "BOSchemaCode")),
+        // 选项来源与新版路径一致：非 Custom 时 FromCode 不输出设计器占位选项
+        dataSource: text(readAllControlField(cEntry, "DataSource")),
         displayRule: safeText(readAllControlField(cEntry, "DisplayRule")),
         defaultItems: Array.isArray(cDefaultItems) ? cDefaultItems : (cDefaultItems ? [cDefaultItems] : [])
       });
@@ -797,10 +839,11 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
         children: children,
         // 以下字段优先从 entry.options 读取（氚云实际数据位于 options 子对象），回退到 entry 顶层
         subTitle: readAllControlText(tEntry, SUB_TITLE_FIELD_CANDIDATES, SUB_TITLE_FIELD_KEYWORDS),
-        tip: readAllControlText(tEntry, TIP_FIELD_CANDIDATES, TIP_FIELD_KEYWORDS),
         format: readAllControlText(tEntry, FORMAT_FIELD_CANDIDATES, FORMAT_FIELD_KEYWORDS),
         notRepeat: readAllControlNotRepeat(tEntry),
         boschemaCode: text(readAllControlField(tEntry, "BOSchemaCode")),
+        // 选项来源与新版路径一致：非 Custom 时 FromCode 不输出设计器占位选项
+        dataSource: text(readAllControlField(tEntry, "DataSource")),
         defaultValue: text(readAllControlField(tEntry, "DefaultValue")),
         displayRule: safeText(readAllControlField(tEntry, "DisplayRule")),
         defaultItems: Array.isArray(tDefaultItems) ? tDefaultItems : (tDefaultItems ? [tDefaultItems] : [])
@@ -823,7 +866,6 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
             sheetCode: "",
             children: [],
             subTitle: orphan.subTitle,
-            tip: orphan.tip,
             format: orphan.format,
             notRepeat: orphan.notRepeat,
             boschemaCode: orphan.boschemaCode,
@@ -876,6 +918,79 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
   function readNodeItems(value: unknown): unknown[] {
     return Array.isArray(value) ? value : (value ? [value] : []);
   }
+  // 回填映射 MappingControls：JSON 字符串或对象 {本地控件编码: 关联表单字段}，渲染为「本地←关联」清单
+  function readMappingControlsText(value: unknown): string {
+    if (value === null || value === undefined) return "";
+    let record: Record<string, unknown> | null = null;
+    if (typeof value === "object") record = value as Record<string, unknown>;
+    else if (typeof value === "string" && value.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (parsed && typeof parsed === "object") record = parsed as Record<string, unknown>;
+      } catch (_error) {
+        return "";
+      }
+    }
+    if (!record) return "";
+    const parts: string[] = [];
+    for (const key of Object.keys(record)) {
+      const target = record[key];
+      if (target === undefined || target === null) continue;
+      const targetText = typeof target === "object" ? safeText(target) : String(target);
+      if (!key || !targetText) continue;
+      parts.push(`${key}←${targetText}`);
+    }
+    return parts.join("、");
+  }
+  // 数据联动配置：DataLinkSchemaCode 非空时输出编码，条件配置非空时附加 JSON
+  function readDataLinkText(node: Record<string, unknown>): string {
+    const schemaCode = text(readNodeField(node, "DataLinkSchemaCode"));
+    if (!schemaCode) return "";
+    const condition = readNodeField(node, "DataLinkCondition");
+    if (Array.isArray(condition) && condition.length > 0) return `${schemaCode}（条件: ${safeText(condition)}）`;
+    return schemaCode;
+  }
+  // 流水号规则 SeqNoStructure：Type1=日期占位（YYYY/YYYYMMDD）、Type2=递增序号、Type4=表单字段值前缀
+  function readSeqNoRuleText(value: unknown): string {
+    if (!Array.isArray(value) || value.length === 0) return "";
+    const parts: string[] = [];
+    for (const item of value) {
+      if (!item || typeof item !== "object") continue;
+      const record = item as Record<string, unknown>;
+      const type = text(record.Type);
+      const label = text(record.Label);
+      const val = text(record.Value);
+      if (type === "2") {
+        parts.push(`${text(record.IncreNum) || "1"}位递增`);
+      } else if (type === "4") {
+        parts.push(label ? `字段值(${label})` : (val ? `字段值(${val})` : "字段值"));
+      } else if (val) {
+        parts.push(val);
+      }
+    }
+    return parts.join(" + ");
+  }
+  // 子表显示列 DisplayFields：项可能是字符串或对象（name / label / DataField 字段）
+  function readDisplayFieldsText(value: unknown): string {
+    if (!Array.isArray(value) || value.length === 0) return "";
+    const parts: string[] = [];
+    for (const item of value) {
+      if (item && typeof item === "object") {
+        const record = item as Record<string, unknown>;
+        const name = text(record.name ?? record.Name ?? record.label ?? record.Label ?? record.displayName ?? record.DisplayName ?? record.DataField ?? record.dataField);
+        if (name) parts.push(name);
+      } else {
+        const name = text(item);
+        if (name) parts.push(name);
+      }
+    }
+    return parts.join("、");
+  }
+  // 数字小数位 DecimalPlaces：-1 / 空 表示不限制，仅输出明确配置的位数
+  function readDecimalPlacesText(value: unknown): string {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "";
+    return String(value);
+  }
   // 节点全部属性名（Options 优先，其次节点自身），用于关键字兜底与键名诊断
   function nodeFieldNames(node: Record<string, unknown>): string[] {
     const names: string[] = [];
@@ -893,6 +1008,7 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
     for (const name of nodeFieldNames(node)) {
       const key = name.toLowerCase();
       if (!keywords.some((keyword) => key.indexOf(keyword) >= 0)) continue;
+      if (isExcludedKeywordKey(name)) continue;
       const field = fieldText(readNodeField(node, name));
       if (field) return field;
     }
@@ -924,13 +1040,30 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
       displayName: text(readNodeField(node, "DisplayName")),
       controlKey: text(readNodeField(node, "ControlKey") ?? readNodeField(node, "Type")),
       subTitle: readNodeText(node, SUB_TITLE_FIELD_CANDIDATES, SUB_TITLE_FIELD_KEYWORDS),
-      tip: readNodeText(node, TIP_FIELD_CANDIDATES, TIP_FIELD_KEYWORDS),
       format: readNodeText(node, FORMAT_FIELD_CANDIDATES, FORMAT_FIELD_KEYWORDS),
       notRepeat: readNodeNotRepeat(node),
       defaultValue: text(readNodeField(node, "DefaultValue")),
       boschemaCode: text(readNodeField(node, "BOSchemaCode")),
       displayRule: readNodeRule(readNodeField(node, "DisplayRule")),
-      defaultItems: readNodeItems(readNodeField(node, "DefaultItems") ?? readNodeField(node, "Items"))
+      defaultItems: readNodeItems(readNodeField(node, "DefaultItems") ?? readNodeField(node, "Items")),
+      dataSource: text(readNodeField(node, "DataSource")),
+      isMappingProperty: fieldFlag(readNodeField(node, "IsMappingProperty")) === true,
+      boschemaField: text(readNodeField(node, "BOSchemaField")),
+      boschemaName: text(readNodeField(node, "BOSchemaName")),
+      mappingField: text(readNodeField(node, "MappingField")),
+      mappingText: readMappingControlsText(readNodeField(node, "MappingControls")),
+      associationFilter: readNodeRule(readNodeField(node, "AssociationFilter")),
+      placeHolder: text(readNodeField(node, "PlaceHolder")),
+      computationRule: readNodeRule(readNodeField(node, "ComputationRule")),
+      seqNoRule: readSeqNoRuleText(readNodeField(node, "SeqNoStructure")),
+      unitSelectionRange: text(readNodeField(node, "UnitSelectionRange")),
+      dataLink: readDataLinkText(node),
+      displayFields: readDisplayFieldsText(readNodeField(node, "DisplayFields")),
+      gridViewMode: text(readNodeField(node, "GridViewMode")),
+      rowHeight: text(readNodeField(node, "RowHeight")),
+      decimalPlaces: readDecimalPlacesText(readNodeField(node, "DecimalPlaces")),
+      maxValue: text(readNodeField(node, "MaxValue")),
+      minValue: text(readNodeField(node, "MinValue"))
     };
   }
   function toDesignControl(node: Record<string, unknown>, children: AllControlChild[]): AllControl {
@@ -941,13 +1074,30 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
       sheetCode: children.length > 0 ? text(node.Key) : "",
       children,
       subTitle: readNodeText(node, SUB_TITLE_FIELD_CANDIDATES, SUB_TITLE_FIELD_KEYWORDS),
-      tip: readNodeText(node, TIP_FIELD_CANDIDATES, TIP_FIELD_KEYWORDS),
       format: readNodeText(node, FORMAT_FIELD_CANDIDATES, FORMAT_FIELD_KEYWORDS),
       notRepeat: readNodeNotRepeat(node),
       boschemaCode: text(readNodeField(node, "BOSchemaCode")),
       defaultValue: text(readNodeField(node, "DefaultValue")),
       displayRule: readNodeRule(readNodeField(node, "DisplayRule")),
-      defaultItems: readNodeItems(readNodeField(node, "DefaultItems") ?? readNodeField(node, "Items"))
+      defaultItems: readNodeItems(readNodeField(node, "DefaultItems") ?? readNodeField(node, "Items")),
+      dataSource: text(readNodeField(node, "DataSource")),
+      isMappingProperty: fieldFlag(readNodeField(node, "IsMappingProperty")) === true,
+      boschemaField: text(readNodeField(node, "BOSchemaField")),
+      boschemaName: text(readNodeField(node, "BOSchemaName")),
+      mappingField: text(readNodeField(node, "MappingField")),
+      mappingText: readMappingControlsText(readNodeField(node, "MappingControls")),
+      associationFilter: readNodeRule(readNodeField(node, "AssociationFilter")),
+      placeHolder: text(readNodeField(node, "PlaceHolder")),
+      computationRule: readNodeRule(readNodeField(node, "ComputationRule")),
+      seqNoRule: readSeqNoRuleText(readNodeField(node, "SeqNoStructure")),
+      unitSelectionRange: text(readNodeField(node, "UnitSelectionRange")),
+      dataLink: readDataLinkText(node),
+      displayFields: readDisplayFieldsText(readNodeField(node, "DisplayFields")),
+      gridViewMode: text(readNodeField(node, "GridViewMode")),
+      rowHeight: text(readNodeField(node, "RowHeight")),
+      decimalPlaces: readDecimalPlacesText(readNodeField(node, "DecimalPlaces")),
+      maxValue: text(readNodeField(node, "MaxValue")),
+      minValue: text(readNodeField(node, "MinValue"))
     };
   }
   function extractControlsFromDesignContent(nodes: unknown[]): AllControl[] {
@@ -978,10 +1128,10 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
     visit(nodes);
     return controls;
   }
-  // 副标题 / 悬浮提示 / 格式 一个都没读到时，回带控件属性键名样本，便于按实际键名对接（对接后自动静默）
+  // 副标题 / 格式 一个都没读到时，回带控件属性键名样本，便于按实际键名对接（对接后自动静默）
   function definitionFieldDiagnostic(controls: AllControl[]): string {
     function hasTextField(control: AllControlChild | AllControl): boolean {
-      return Boolean(control.subTitle || control.tip || control.format);
+      return Boolean(control.subTitle || control.format);
     }
     function hit(control: AllControl): boolean {
       if (hasTextField(control)) return true;
@@ -989,7 +1139,7 @@ export async function h3yunDesignerMetadataMain(): Promise<H3yunDesignerMetadata
     }
     if (controls.some(hit)) return "";
     if (!optionKeySample.length) return "";
-    return `副标题/悬浮提示/格式 均未读取到，控件属性键名：${optionKeySample.slice(0, 40).join("、")}`;
+    return `副标题/格式 均未读取到，控件属性键名：${optionKeySample.slice(0, 40).join("、")}`;
   }
   async function loadControlsFromFormDesignApi(schemaCode: string): Promise<AllControl[] | null> {
     if (!schemaCode) return null;

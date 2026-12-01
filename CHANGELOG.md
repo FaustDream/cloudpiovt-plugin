@@ -26,6 +26,20 @@
 
 ## v2.2.11 开发版
 
+- [已修复] **氚云关联数据源控件不再输出占位选项值**：下拉框选项来源为关联表单数据（DataSource 非空且非 Custom，如 Association）时，设计器预设项只是占位残留（如「选项1、选项2、选项3」），真实选项运行时从关联表单取数无法静态获取；FromCode 不再输出这些假选项值，改为输出「选项来源: 关联表单数据」（关联表单编码照旧输出）；allControls 旧版回退路径同步读取 DataSource。（`h3yun-designer-metadata.ts`、`h3yun-code.ts`、`tests/h3yun-code.test.ts`）
+
+- [已移除] **氚云 FromCode 不再输出「悬浮提示」行**：设计器数据中的 tip 类键名只有唯一校验占位文案（`NoRepeatTipMessage`「不允许重复录入信息。」），真实悬浮提示一直无法获取且会污染每条文本控件；按确认整体移除该行，副标题、占位提示、默认值、格式等其余定义内容不受影响。（`h3yun-designer-metadata.ts`、`h3yun-code.ts`）
+
+- [已修复] **氚云列表设计路由 /nx/designer/view/ 识别**：实测点击「列表设计」标签后 URL 为 `/designer/view/{应用编码}/{表单编码}`，此前仅识别 `/designer/list/`——页面类型误归 h3yunDefault、设计模式判 unknown、前端文件名退化为 `h3yun-frontend.js`（不同表单互相覆盖）、FromCode 拿不到表单编码；页面类型与设计器 ID 提取正则补 view 并归入列表设计（h3yunList），列表前端文件名随设计模式恢复为 `{表单编码}_ListViewController.js`。（`config.ts`、`h3yun-code.ts`、`h3yun-designer-metadata.ts`、`tests/config-page-type.test.ts`）
+
+- [已优化] **氚云 FromCode 输出选项来源**：下拉 / 单选 / 复选且设计器给出 DataSource 时输出「选项来源: 自定义选项 / 关联表单数据」，与关联数据源选项值隐藏联动。
+
+- [已优化] **氚云 FromCode 补齐控件定义字段**（主子表一致，仅在非空时输出）：日期格式 DateTimeMode（并入「格式」行）、数字小数位（DecimalPlaces，-1 视为不限制）/ 最大值 / 最小值、流水号规则（SeqNoStructure 渲染，如「字段值(型号) + YYYY + 8位递增」）、占位提示（PlaceHolder）、计算规则（ComputationRule）、子表显示列 / 显示模式 / 行高（common 默认行高不输出）、人员 / 部门控件选人范围（UnitSelectionRange）与数据联动配置（DataLinkSchemaCode 及条件）。
+
+- [已优化] **氚云 FromCode 显式标注关联属性与关联表单映射**：携带 IsMappingProperty 的控件（关联属性）在控件类型后标注「关联属性: 是（来源: 字段编码）」；关联表单（FormQuery/FormMultiQuery）输出关联表单名称（BOSchemaName）、数据过滤规则（AssociationFilter.Rule）、回填映射（MappingControls 渲染为「本地控件←关联字段」清单）与映射字段（MappingField）。
+
+- [已更新] **设置页「使用说明」氚云规则文案同步**：选项来源与关联数据源规则、关联属性与映射信息规则、列表设计前端文件名（{表单ID}_ListViewController.js）。
+
 - [已移除] **「问题排查」标签页**：全面检查、复制摘要、导出 JSON 等入口与实际能力不符且会覆盖有效诊断，整体移除；扩展版本、文件访问、浏览器三项环境信息并入「使用说明」底部。
 
 - [已修复] **「更新当前路径」对话框定位到本页目录**：点击时用本页实际写入的目录（页面绑定或平台默认目录）作为起始位置，不再停在其他页面刚选过的文件夹。

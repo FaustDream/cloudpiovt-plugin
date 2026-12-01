@@ -131,8 +131,8 @@ export function extractH3yunDesignerId(pageUrl: string): string {
     const hashId = cleanInlineText(new URLSearchParams(hashQuery).get('id') ?? '');
     if (hashId) return hashId;
 
-    // 新版设计器改用路径传参：/nx/designer/{form|list}/{应用编码}/{表单编码}
-    const matched = url.pathname.match(/\/designer\/(?:form|list)\/([^/]+)\/([^/]+)\/?$/);
+    // 新版设计器改用路径传参：/nx/designer/{form|list|view}/{应用编码}/{表单编码}，view 为列表设计
+    const matched = url.pathname.match(/\/designer\/(?:form|list|view)\/([^/]+)\/([^/]+)\/?$/);
     return cleanInlineText(matched?.[2] ?? '');
   } catch (_error) {
     return '';
@@ -191,16 +191,50 @@ interface FromCodeChildMeta {
   readonly controlKey?: string;
   /** 控件副标题 */
   readonly subTitle?: string;
-  /** 悬浮提示内容 */
-  readonly tip?: string;
   readonly defaultValue?: string;
-  /** 格式（日期 / 数字 / 文本等显示格式） */
+  /** 格式（日期 DateTimeMode / 数字 / 文本等显示格式） */
   readonly format?: string;
   /** 是否不允许重复录入 */
   readonly notRepeat?: boolean;
   readonly boschemaCode?: string;
   readonly displayRule?: string;
   readonly defaultItems?: readonly { value?: string; name?: string; label?: string; text?: string }[];
+  /** 选项来源（下拉/单选/复选的 DataSource：Custom / Association 等，旧版无此键） */
+  readonly dataSource?: string;
+  /** 关联属性（IsMappingProperty）：显示关联表单字段的本地映射控件 */
+  readonly isMappingProperty?: boolean;
+  /** 关联属性的来源字段编码（关联表单内的字段） */
+  readonly boschemaField?: string;
+  /** 关联表单显示名（FormQuery 的 BOSchemaName） */
+  readonly boschemaName?: string;
+  /** 关联回填的显示字段（MappingField，关联下拉用） */
+  readonly mappingField?: string;
+  /** 回填映射（MappingControls 渲染为「本地控件←关联字段」清单） */
+  readonly mappingText?: string;
+  /** 数据过滤规则（AssociationFilter.Rule） */
+  readonly associationFilter?: string;
+  /** 占位提示（PlaceHolder） */
+  readonly placeHolder?: string;
+  /** 计算规则（ComputationRule，非空时输出） */
+  readonly computationRule?: string;
+  /** 流水号规则（SeqNoStructure 渲染，如「YYYY + 8位递增」） */
+  readonly seqNoRule?: string;
+  /** 选人范围（UnitSelectionRange，非空时输出） */
+  readonly unitSelectionRange?: string;
+  /** 数据联动（DataLinkSchemaCode 及条件，非空时输出） */
+  readonly dataLink?: string;
+  /** 子表显示列（DisplayFields 渲染，非空时输出） */
+  readonly displayFields?: string;
+  /** 子表显示模式（GridViewMode，非空时输出） */
+  readonly gridViewMode?: string;
+  /** 子表行高（RowHeight，非 common 时输出） */
+  readonly rowHeight?: string;
+  /** 数字小数位（DecimalPlaces，-1 表示不限制不输出） */
+  readonly decimalPlaces?: string;
+  /** 数字最大值（MaxValue，非空时输出） */
+  readonly maxValue?: string;
+  /** 数字最小值（MinValue，非空时输出） */
+  readonly minValue?: string;
 }
 
 interface FromCodeControlMeta extends FromCodeChildMeta {
@@ -235,12 +269,36 @@ function extractOptionValues(items: H3yunDefaultItems | undefined): readonly str
  * 氚云统一规则：只有下拉 / 单选 / 复选输出控件预设选项；是否类固定输出 `true`、`false`；
  * 其余控件（含单行文本、多行文本、关联属性等）一律不输出——设计器会给文本类控件挂上
  * 占位选项（如「选项1、选项2、选项3」），直接输出会污染 FromCode。
+ *
+ * 选项来源为关联表单数据（DataSource 非空且非 Custom，如 Association）时，预设项是
+ * 设计器占位残留、真实选项运行时从关联表单取数无法静态获取，一律隐藏不输出。
  */
-function resolveH3yunOptionsValues(controlKey: string | undefined, items: H3yunDefaultItems | undefined): readonly string[] {
+function resolveH3yunOptionsValues(
+  controlKey: string | undefined,
+  items: H3yunDefaultItems | undefined,
+  dataSource?: string,
+): readonly string[] {
   const mode = resolveH3yunOptionsMode(controlKey);
   if (mode === 'boolean') return H3YUN_BOOLEAN_OPTION_VALUES;
   if (mode !== 'items') return [];
+  const source = String(dataSource ?? '').trim();
+  if (source && source.toUpperCase() !== 'CUSTOM') return [];
   return extractOptionValues(items);
+}
+
+/** 追加「选项来源」行（下拉 / 单选 / 复选且设计器给出 DataSource 时输出） */
+function appendOptionSourceField(lines: string[], controlKey: string | undefined, dataSource: string | undefined): void {
+  if (resolveH3yunOptionsMode(controlKey) !== 'items') return;
+  const source = String(dataSource ?? '').trim();
+  if (!source) return;
+  lines.push(`选项来源: ${source.toUpperCase() === 'CUSTOM' ? '自定义选项' : '关联表单数据'}`);
+}
+
+/** 追加「关联属性」行（IsMappingProperty 控件，标注来源字段便于识别） */
+function appendMappingPropertyField(lines: string[], meta: FromCodeChildMeta): void {
+  if (meta.isMappingProperty !== true) return;
+  const source = cleanInlineText(meta.boschemaField ?? '');
+  lines.push(source ? `关联属性: 是（来源: ${source}）` : '关联属性: 是');
 }
 
 /** 追加「选项值」行（无值时不输出该行） */
@@ -250,18 +308,28 @@ function appendOptionsField(lines: string[], values: readonly string[]): void {
 }
 
 /**
- * 输出控件定义内容：副标题、悬浮提示、默认值、格式、校验（是否不允许重复录入）。
+ * 输出控件定义内容：副标题、占位提示、默认值、格式、流水号规则、计算规则、
+ * 选人范围、数据联动、校验（是否不允许重复录入）。
  *
- * 一律仅在设计器给出非空值 / 唯一校验开启时输出，避免每行都挂空字段。
+ * 一律仅在设计器给出非空值 / 唯一校验开启时输出，避免每行都挂空字段；
+ * 子表行高 common 为默认值，视为空处理。
+ * 「悬浮提示」不输出：设计器数据中的 tip 类键名只有唯一校验占位文案，真实内容无法获取。
  */
 function appendControlDefinitionFields(
   lines: string[],
   meta: FromCodeChildMeta,
 ): void {
   appendOptionalField(lines, '副标题', meta.subTitle);
-  appendOptionalField(lines, '悬浮提示', meta.tip);
+  appendOptionalField(lines, '占位提示', meta.placeHolder);
   appendOptionalField(lines, '默认值', meta.defaultValue);
   appendOptionalField(lines, '格式', meta.format);
+  appendOptionalField(lines, '小数位', meta.decimalPlaces);
+  appendOptionalField(lines, '最大值', meta.maxValue);
+  appendOptionalField(lines, '最小值', meta.minValue);
+  appendOptionalField(lines, '流水号规则', meta.seqNoRule);
+  appendOptionalField(lines, '计算规则', meta.computationRule);
+  appendOptionalField(lines, '选人范围', meta.unitSelectionRange);
+  appendOptionalField(lines, '数据联动', meta.dataLink);
   if (meta.notRepeat === true) lines.push('不允许重复: 是');
 }
 
@@ -290,11 +358,17 @@ export function buildH3yunFromCodeContent(metadata: {
     lines.push(`控件名称: ${cleanInlineText(c.displayName ?? '')}`);
     lines.push(`控件编码: ${cleanInlineText(c.code ?? '')}`);
     lines.push(`控件类型: ${cleanInlineText(c.controlKey ?? '')}`);
+    appendMappingPropertyField(lines, c);
 
     appendControlDefinitionFields(lines, c);
     appendOptionalField(lines, '关联表单', c.boschemaCode);
+    appendOptionalField(lines, '关联表单名称', c.boschemaName);
+    appendOptionalField(lines, '数据过滤', c.associationFilter);
+    appendOptionalField(lines, '回填映射', c.mappingText);
+    appendOptionalField(lines, '映射字段', c.mappingField);
     lines.push(`隐藏规则: ${cleanInlineText(c.displayRule ?? '')}`);
-    appendOptionsField(lines, resolveH3yunOptionsValues(c.controlKey, c.defaultItems));
+    appendOptionSourceField(lines, c.controlKey, c.dataSource);
+    appendOptionsField(lines, resolveH3yunOptionsValues(c.controlKey, c.defaultItems, c.dataSource));
 
     // 子表内控件同样遵守上述读取与选项值规则；全部子控件都被忽略时不输出子表段
     const readableChildren = (Array.isArray(c.children) ? c.children : [])
@@ -305,15 +379,25 @@ export function buildH3yunFromCodeContent(metadata: {
       lines.push(`子表名称: ${cleanInlineText(c.displayName ?? '')}`);
       lines.push(`子表编码: ${sheetCode}`);
       appendOptionalField(lines, '关联表单', c.boschemaCode);
+      appendOptionalField(lines, '子表显示列', c.displayFields);
+      appendOptionalField(lines, '子表显示模式', c.gridViewMode);
+      const rowHeight = String(c.rowHeight ?? '').trim();
+      appendOptionalField(lines, '子表行高', rowHeight && rowHeight.toLowerCase() !== 'common' ? rowHeight : '');
 
       for (const child of readableChildren) {
         lines.push(`子表控件名称: ${cleanInlineText(child.displayName ?? '')}`);
         lines.push(`子表控件编码: ${stripH3yunSheetCodePrefix(child.code ?? '')}`);
         lines.push(`子表控件类型: ${cleanInlineText(child.controlKey ?? '')}`);
+        appendMappingPropertyField(lines, child);
         appendControlDefinitionFields(lines, child);
         appendOptionalField(lines, '关联表单', child.boschemaCode);
+        appendOptionalField(lines, '关联表单名称', child.boschemaName);
+        appendOptionalField(lines, '数据过滤', child.associationFilter);
+        appendOptionalField(lines, '回填映射', child.mappingText);
+        appendOptionalField(lines, '映射字段', child.mappingField);
         lines.push(`隐藏规则: ${cleanInlineText(child.displayRule ?? '')}`);
-        appendOptionsField(lines, resolveH3yunOptionsValues(child.controlKey, child.defaultItems));
+        appendOptionSourceField(lines, child.controlKey, child.dataSource);
+        appendOptionsField(lines, resolveH3yunOptionsValues(child.controlKey, child.defaultItems, child.dataSource));
       }
     }
     lines.push('');
